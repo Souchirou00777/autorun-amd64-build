@@ -1,0 +1,74 @@
+name: Compilar Autorun AMD64
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    steps:
+      - name: Instalar dependencias
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git curl build-essential bison flex python3 unzip pkg-config
+          docker info
+
+      - name: Baixar codigo oficial
+        run: |
+          git init autorun
+          cd autorun
+          git remote add origin https://github.com/autorunhq/autorun.git
+          git fetch --depth=1 origin 19945cb65bf28a13173b7db3564eafbe00f47c9d
+          git checkout FETCH_HEAD
+          git submodule update --init --depth 1
+
+      - name: Compilar AMD64 com FEX
+        shell: bash
+        run: |
+          set -o pipefail
+          cd autorun
+          sh build.sh --jobs 4 2>&1 | tee ../build.log
+
+      - name: Verificar ZIP
+        run: |
+          mkdir -p output
+          python3 - <<'PY'
+          import pathlib, zipfile, json, shutil
+          arquivos = list(pathlib.Path(
+              'autorun/horizon-wine/build-autorun'
+          ).glob('autorun-*.zip'))
+          assert len(arquivos) == 1
+          arquivo = arquivos[0]
+          with zipfile.ZipFile(arquivo) as z:
+              assert z.testzip() is None
+              m = json.loads(z.read(
+                  'switch/wine/build-manifest.json'
+              ))
+              assert m['features']['amd64'] is True
+              assert m['features']['fex'] is True
+              nro = z.read('switch/wine/wine-nx-runtime.nro')
+              assert nro[16:20] == b'NRO0'
+          shutil.copy2(arquivo, 'output/Autorun-AMD64-FEX.zip')
+          PY
+          cd output
+          sha256sum Autorun-AMD64-FEX.zip > SHA256SUMS.txt
+
+      - name: Disponibilizar ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: Autorun-AMD64-FEX
+          path: output/
+          if-no-files-found: error
+
+      - name: Salvar log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Log-compilacao
+          path: build.log
+          if-no-files-found: ignore
